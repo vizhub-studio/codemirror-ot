@@ -3,41 +3,7 @@
 //
 // Inspired by https://github.com/yjs/y-codemirror.next/blob/main/src/y-sync.js
 
-// Convert UTF-16 position (used by CodeMirror) to Unicode code point position (used by text-unicode)
-const utf16ToCodePoint = (str, utf16Pos) => {
-  let codePointPos = 0;
-  let utf16Index = 0;
-
-  while (utf16Index < utf16Pos && utf16Index < str.length) {
-    const codePoint = str.codePointAt(utf16Index);
-    if (codePoint > 0xffff) {
-      utf16Index += 2; // Surrogate pair takes 2 UTF-16 code units
-    } else {
-      utf16Index += 1;
-    }
-    codePointPos++;
-  }
-
-  return codePointPos;
-};
-
-// Convert Unicode code point position (used by text-unicode) to UTF-16 position (used by CodeMirror)
-const codePointToUtf16 = (str, codePointPos) => {
-  let utf16Index = 0;
-  let currentCodePointPos = 0;
-
-  while (currentCodePointPos < codePointPos && utf16Index < str.length) {
-    const codePoint = str.codePointAt(utf16Index);
-    if (codePoint > 0xffff) {
-      utf16Index += 2; // Surrogate pair takes 2 UTF-16 code units
-    } else {
-      utf16Index += 1;
-    }
-    currentCodePointPos++;
-  }
-
-  return utf16Index;
-};
+import { assertEditorText, assertOffset, unicodePositions } from './unicodePositions';
 
 // Converts a CodeMirror ChangeSet to a json0 OT op.
 export const changesToOpJSON0 = (path, changeSet, doc) => {
@@ -74,8 +40,14 @@ export const changesToOpJSON1 = (path, changeSet, doc, json1, textUnicode) => {
   let lastPos = 0;
   const fullDoc = doc.sliceString(0, doc.length, '\n');
 
+  const positions = unicodePositions(fullDoc);
+  if (changeSet.length !== doc.length) {
+    throw new RangeError('ChangeSet length does not match original document');
+  }
+  if (changeSet.empty) return null;
+
   changeSet.iterChanges((fromA, toA, fromB, toB, inserted) => {
-    const codePointFrom = utf16ToCodePoint(fullDoc, fromA);
+    const codePointFrom = positions.utf16ToCodePoint(fromA);
     const deletedText = doc.sliceString(fromA, toA, '\n');
     const insertedText = inserted.sliceString(0, inserted.length, '\n');
 
@@ -83,16 +55,17 @@ export const changesToOpJSON1 = (path, changeSet, doc, json1, textUnicode) => {
       op.push(codePointFrom - lastPos);
     }
 
+    assertEditorText(insertedText);
     if (insertedText.length > 0) {
       op.push(insertedText);
     }
     if (deletedText.length > 0) {
       op.push({ d: deletedText });
     }
-    lastPos = utf16ToCodePoint(fullDoc, toA);
+    lastPos = positions.utf16ToCodePoint(toA);
   });
 
-  const docCodePointLength = [...fullDoc].length;
+  const docCodePointLength = positions.length;
   if (docCodePointLength > lastPos) {
     op.push(docCodePointLength - lastPos);
   }
@@ -102,7 +75,7 @@ export const changesToOpJSON1 = (path, changeSet, doc, json1, textUnicode) => {
   }
 
   const normalized = textUnicode.type.normalize(op);
-  return json1.editOp(path, 'text-unicode', normalized);
+  return normalized.length ? json1.editOp(path, 'text-unicode', normalized) : null;
 };
 
 export const opToChangesJSON0 = (op) => {
@@ -161,6 +134,12 @@ import { reconstructOp } from './fileOp';
 
 // Converts a json1 OT op to a CodeMirror ChangeSet.
 export const opToChangesJSON1 = (op, path, originalDoc = null) => {
+  // Support the historically documented two-argument root-text form.
+  if (typeof path === 'string') {
+    originalDoc = path;
+    path = [];
+  }
+  path = path ?? [];
   op = reconstructOp(op, path);
   if (!op) return [];
   const changes = [];
@@ -195,90 +174,65 @@ export const opToChangesJSON1 = (op, path, originalDoc = null) => {
   if (typeof component === 'object' && component !== null) {
     const { es, r, i, p } = component;
     if (es !== undefined) {
+      if (!Array.isArray(es)) throw new TypeError('Expected text operation array');
+      // A supplied empty string is a real document, not the legacy no-text
+      // fallback. Without text, only ASCII coordinates can be inferred.
+      const positions = originalDoc == null ? null : unicodePositions(originalDoc);
+      const toUtf16 = (offset) => {
+        assertOffset(offset);
+        return positions ? positions.codePointToUtf16(offset) : offset;
+      };
       let position = 0;
-
-      for (let i = 0; i < es.length; i++) {
-        const subComponent = es[i];
-
-        if (typeof subComponent === 'number') {
-          // It's a skip/retain operation.
-          position += subComponent;
-        } else if (typeof subComponent === 'string') {
-          // Check if the next component is a deletion, indicating a replacement.
-          if (
-            es[i + 1] &&
-            typeof es[i + 1] === 'object' &&
-            es[i + 1].d !== undefined
-          ) {
-            let deletedLength;
-            if (typeof es[i + 1].d === 'string') {
-              deletedLength = [...es[i + 1].d].length;
-            } else if (typeof es[i + 1].d === 'number') {
-              deletedLength = es[i + 1].d;
-            } else {
-              deletedLength = 0;
-            }
-
-            let utf16From, utf16To;
-            if (originalDoc) {
-              // Convert from Unicode code point positions to UTF-16 positions using original document
-              utf16From = codePointToUtf16(originalDoc, position);
-              utf16To = codePointToUtf16(originalDoc, position + deletedLength);
-            } else {
-              // Fallback: assume positions are the same (ASCII-only content)
-              utf16From = position;
-              utf16To = position + deletedLength;
-            }
-
-            changes.push({
-              from: utf16From,
-              to: utf16To,
-              insert: subComponent,
-            });
-
-            position += deletedLength;
-            i++; // Skip the next component since we've already handled it.
+      let groupStart = null;
+      let inserted = '';
+      const flush = () => {
+        if (groupStart === null) return;
+        const from = toUtf16(groupStart);
+        const to = toUtf16(position);
+        if (from !== to || inserted.length) {
+          changes.push(inserted.length ? { from, to, insert: inserted } : { from, to });
+        }
+        groupStart = null;
+        inserted = '';
+      };
+      for (const part of es) {
+        if (typeof part === 'number') {
+          assertOffset(part);
+          if (part === 0) continue;
+          flush();
+          position += part;
+          toUtf16(position);
+        } else if (typeof part === 'string') {
+          assertEditorText(part);
+          if (groupStart === null) groupStart = position;
+          inserted += part;
+        } else if (part && typeof part === 'object' && part.d !== undefined) {
+          if (groupStart === null) groupStart = position;
+          const deleted = part.d;
+          let count;
+          if (typeof deleted === 'string') {
+            assertEditorText(deleted);
+            count = Array.from(deleted).length;
           } else {
-            // It's a regular insertion.
-            let utf16Position;
-            if (originalDoc) {
-              utf16Position = codePointToUtf16(originalDoc, position);
-            } else {
-              utf16Position = position;
-            }
-
-            changes.push({
-              from: utf16Position,
-              to: utf16Position,
-              insert: subComponent,
-            });
+            assertOffset(deleted);
+            count = deleted;
           }
-        } else if (subComponent && subComponent.d !== undefined) {
-          let deletedLength;
-          if (typeof subComponent.d === 'number') {
-            deletedLength = subComponent.d;
-          } else if (typeof subComponent.d === 'string') {
-            deletedLength = [...subComponent.d].length;
-          } else {
-            deletedLength = 0;
+          const from = toUtf16(position);
+          const to = toUtf16(position + count);
+          if (positions && typeof deleted === 'string' &&
+              originalDoc.slice(from, to) !== deleted) {
+            throw new RangeError('Deleted text does not match original document');
           }
-
-          // It's a deletion.
-          // For deletions, we can't rely on originalDoc for position conversion
-          // because the op was generated against a different document state.
-          // Instead, assume the positions are already correct for the current state.
-          const utf16From = position;
-          const utf16To = position + deletedLength;
-
-          changes.push({
-            from: utf16From,
-            to: utf16To,
-          });
-          position += deletedLength;
+          position += count;
+        } else {
+          throw new TypeError('Invalid text operation component');
         }
       }
+      flush();
     } else if (r !== undefined && i !== undefined) {
-      // Replacement
+      // Replacement of a text value. Structural operations are handled by
+      // the integration layer; preserve the existing replacement behavior.
+      if (typeof i === 'string') assertEditorText(i);
       changes.push({
         from: 0,
         to: originalDoc ? originalDoc.length : 0,
