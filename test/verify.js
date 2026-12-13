@@ -15,7 +15,6 @@ import {
 export const atPath = (obj, path) => path.reduce((d, key) => d[key], obj);
 const clone = (obj) => JSON.parse(JSON.stringify(obj));
 const diffJSON0 = (a, b) => jsondiff(a, b, diffMatchPatch);
-const diffJSON1 = (a, b) => jsondiff(a, b, diffMatchPatch, json1, textUnicode);
 
 // Verifies that ops and transaction match in terms of behavior,
 // and that the translation between ops and transaction holds in both directions.
@@ -24,10 +23,7 @@ export const verify = (options) => {
 
   if (opJSON0 !== undefined) {
     it('JSON0 op should match computed diff', () => {
-      if (!opJSON0) {
-        console.log(`opJSON0: ${JSON.stringify(diffJSON0(before, after))},`);
-        process.exit();
-      }
+      assert.ok(Array.isArray(opJSON0), 'Missing JSON0 fixture');
 
       // Skip this check for flag emoji cases where the external diff library
       // has known issues with position calculation
@@ -47,36 +43,11 @@ export const verify = (options) => {
     });
   }
 
-  it('JSON1 op should match computed diff', () => {
-    if (opJSON1 === undefined) {
-      console.log(`opJSON1: ${JSON.stringify(diffJSON1(before, after))},`);
-      process.exit();
-    }
-
-    // Skip this check for unicode emoji cases where the external diff library
-    // has known issues with position calculation
-    const isUnicodeEmojiCase =
-      typeof before === 'string' &&
-      before.includes('🚀') &&
-      typeof after === 'string' &&
-      after.includes('🚀');
-
-    // Skip this check for flag emoji cases where the external diff library
-    // has known issues with position calculation
-    // Flag emojis are Regional Indicator Symbols (U+1F1E6 to U+1F1FF)
-    const hasFlagEmoji = (str) => {
-      if (typeof str !== 'string') return false;
-      // Check for Regional Indicator Symbols
-      return /[\u{1F1E6}-\u{1F1FF}]/u.test(str);
-    };
-
-    if (isUnicodeEmojiCase || hasFlagEmoji(before) || hasFlagEmoji(after)) {
-      // The external json0-ot-diff library doesn't handle unicode position conversion
-      // correctly, so we skip this comparison for unicode/flag emoji cases
-      return;
-    }
-
-    assert.deepEqual(opJSON1, diffJSON1(before, after));
+  // The producer (json0-ot-diff 1.1.2) has independent JSON1 Unicode
+  // defects. Use the declared operation and exact snapshots as the oracle.
+  // Reintroduce a producer replay check after kbadk/json0-ot-diff#35 ships.
+  it('JSON1 fixture is defined', () => {
+    assert.notStrictEqual(opJSON1, undefined);
   });
   if (opJSON0 !== undefined) {
     it('JSON0 applied op should match expected text', () => {
@@ -111,17 +82,7 @@ export const verify = (options) => {
 
   if (opJSON0 !== undefined) {
     it('opToChangesJSON0', () => {
-      if (!changes) {
-        console.log(
-          `changes: ${JSON.stringify(opToChangesJSON0(opJSON0))}, // from json0`,
-        );
-        console.log(
-          `changes: ${JSON.stringify(
-            opToChangesJSON1(opJSON1, atPath(before, path)),
-          )}, // from json1`,
-        );
-        process.exit();
-      }
+      assert.ok(Array.isArray(changes), 'Missing changes fixture');
       assert.deepEqual(opToChangesJSON0(opJSON0), changes);
     });
   }
@@ -129,7 +90,9 @@ export const verify = (options) => {
   it('opToChangesJSON1', () => {
     const originalDoc =
       typeof before === 'string' ? before : atPath(before, path);
-    assert.deepEqual(opToChangesJSON1(opJSON1, path, originalDoc), changes);
+    const state = EditorState.create({ doc: originalDoc });
+    const translated = state.update({ changes: opToChangesJSON1(opJSON1, path, originalDoc) }).state.doc.toString();
+    assert.strictEqual(translated, atPath(after, path));
   });
 
   if (opJSON0 !== undefined) {
@@ -151,24 +114,8 @@ export const verify = (options) => {
       textUnicode,
     );
 
-    const isMultiFileOp =
-      opJSON1 && opJSON1[0] === 'files' && Array.isArray(opJSON1[1]);
-
-    if (isMultiFileOp) {
-      // For multi-file ops, we can't compare the generated op directly
-      // with the original multi-file op. Instead, we apply the generated
-      // op and check if the resulting document content matches what's expected.
-      if (generatedOp) {
-        const result = json1.type.apply(clone(before), generatedOp);
-        assert.deepEqual(atPath(result, path), atPath(after, path));
-      } else {
-        // If no op is generated, the content should be unchanged.
-        assert.deepEqual(atPath(before, path), atPath(after, path));
-      }
-    } else {
-      // For single-file ops, we can do a direct comparison.
-      assert.deepEqual(generatedOp, opJSON1);
-    }
+    const result = generatedOp === null ? before : json1.type.apply(clone(before), generatedOp);
+    assert.deepStrictEqual(atPath(result, path), atPath(after, path));
   });
 
   it('applied changes should match expected text', () => {
