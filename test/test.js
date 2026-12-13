@@ -1,6 +1,7 @@
 import { testTranslation } from './testTranslation';
 import { testUnicodeTranslation } from './testUnicodeTranslation';
 import { testTranslationFuzz } from './testTranslationFuzz';
+import { testCollaboration } from './testCollaboration';
 import { testIntegration } from './testIntegration';
 
 describe('Translation (changesToOp, opToChanges) X (JSON0, JSON1)', () => {
@@ -11,4 +12,5 @@ describe('Translation (changesToOp, opToChanges) X (JSON0, JSON1)', () => {
 
 describe('Integration (CodeMirror Extension + ShareDB)', () => {
   testIntegration();
+  testCollaboration();
 });

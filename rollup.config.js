@@ -3,6 +3,8 @@ import nodeResolve from '@rollup/plugin-node-resolve';
 
 const external = [
   '@codemirror/state',
+  '@codemirror/view',
+  '@codemirror/commands',
   'assert',
   'ot-json0',
   'ot-json1',

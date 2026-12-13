@@ -304,3 +304,7 @@ Contributions are welcome! Please feel free to submit a Pull Request.
 ## License
 
 This project is licensed under the MIT License - see the LICENSE file for details.
+
+### Collaborative history and recovery
+
+Use CodeMirror's native `history()` and keymap. Incoming and reconciliation changes are remote and excluded from local history; undo/redo remains an ordinary local change. History is per view. ShareDB source identity is per binding, not per connection. The client snapshot is authoritative for recovery; a stale local edit is not submitted. Hosts must initialize from the current subscribed snapshot, disable editing on missing paths, and own document lifecycle. Use `debug: true` for recovery diagnostics. Run `CMOT_CONCURRENT_SEEDS=100 CMOT_CONCURRENT_STEPS=1000 npm test` for a longer real-client concurrency suite.

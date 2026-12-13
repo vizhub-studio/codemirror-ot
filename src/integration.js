@@ -1,168 +1,136 @@
 import { ViewPlugin } from '@codemirror/view';
+import { ChangeSet, Transaction } from '@codemirror/state';
 import { changesToOpJSON1, opToChangesJSON1 } from './translation';
 import { canOpAffectPath } from './canOpAffectPath';
+import { assertEditorText } from './unicodePositions';
 
-// Inspired by:
-// https://github.com/codemirror/collab/blob/main/src/collab.ts
-// https://codemirror.net/6/examples/collab/
-// https://github.com/yjs/y-codemirror.next/blob/main/src/y-sync.js#L107
-// https://github.com/vizhub-core/vizhub/blob/main/vizhub-v2/packages/neoFrontend/src/pages/VizPage/Body/Editor/CodeEditor/CodeArea/CodeAreaCodeMirror5/index.js
+// A replacement restricted to the changed middle, at Unicode boundaries.
+const snapshotChanges = (before, after) => {
+  const a = Array.from(before), b = Array.from(after);
+  let start = 0, end = 0;
+  while (start < a.length && start < b.length && a[start] === b[start]) start++;
+  while (end < a.length - start && end < b.length - start &&
+    a[a.length - end - 1] === b[b.length - end - 1]) end++;
+  const from = a.slice(0, start).join('').length;
+  const to = before.length - a.slice(a.length - end).join('').length;
+  return { from, to, insert: b.slice(start, b.length - end).join('') };
+};
+
+const remoteAnnotations = () => [
+  Transaction.remote.of(true),
+  Transaction.addToHistory.of(false),
+];
+
 export const json1Sync = ({
-  shareDBDoc,
-  path = [],
-  json1,
-  textUnicode,
-  debug = false,
-}) =>
-  ViewPlugin.fromClass(
-    class {
-      // ShareDB --> CodeMirror
-      constructor(view) {
-        this.view = view;
-        this.submittedOps = new Set();
-        this.handleOp = (op) => {
-          // Do not process ops if the lock is set.
-          if (this.lock) return;
-
-          // Check if this is our own op that we submitted
-          const opKey = JSON.stringify(op);
-          if (this.submittedOps.has(opKey)) {
-            this.submittedOps.delete(opKey);
-            if (debug) {
-              console.log('Ignoring own op echoed back from ShareDB');
-            }
+  shareDBDoc, path = [], json1, textUnicode, debug = false,
+}) => ViewPlugin.fromClass(class {
+  constructor(view) {
+    this.view = view;
+    this.source = {};
+    this.applying = false;
+    this.destroyed = false;
+    this.queued = false;
+    // Real ShareDB docs expose their registered type and version; legacy
+    // lightweight adapters may only implement on/off/submitOp.
+    this.hasSnapshot = typeof shareDBDoc.version === 'number' || !!shareDBDoc.type;
+    this.snapshot = () => {
+      const value = path.reduce((obj, key) => obj?.[key], shareDBDoc.data);
+      return typeof value === 'string' ? value : null;
+    };
+    this.report = (error) => {
+      if (debug) console.warn('codemirror-ot synchronization:', error);
+    };
+    this.dispatchRemote = (changes) => {
+      this.applying = true;
+      try {
+        view.dispatch({ changes, annotations: remoteAnnotations() });
+      } finally {
+        this.applying = false;
+      }
+    };
+    this.reconcile = () => {
+      if (this.destroyed || !this.hasSnapshot) return;
+      const snapshot = this.snapshot() ?? '';
+      assertEditorText(snapshot);
+      const before = view.state.doc.toString();
+      if (before !== snapshot) this.dispatchRemote(snapshotChanges(before, snapshot));
+    };
+    this.scheduleReconcile = () => {
+      if (this.queued || this.destroyed) return;
+      this.queued = true;
+      queueMicrotask(() => {
+        this.queued = false;
+        if (this.destroyed) return;
+        try { this.reconcile(); } catch (error) { this.report(error); }
+      });
+    };
+    this.handleOp = (op, source) => {
+      if (this.destroyed || source === this.source) return;
+      if (this.applying) { this.scheduleReconcile(); return; }
+      if (!Array.isArray(op)) return;
+      try {
+        const before = view.state.doc.toString();
+        const components = Array.isArray(op[0]) ? op : [op];
+        // JSON1 batches can change several files. Translate the bound
+        // path, checking the result against the post-operation snapshot.
+        let state = view.state;
+        let changes = ChangeSet.empty(state.doc.length);
+        for (const component of components) {
+          if (!canOpAffectPath(component, path)) continue;
+          const next = state.changes(opToChangesJSON1(component, path, state.doc.toString()));
+          changes = changes.compose(next);
+          state = state.update({ changes: next }).state;
+        }
+        if (this.hasSnapshot) {
+          const snapshot = this.snapshot() ?? '';
+          assertEditorText(snapshot);
+          if (state.doc.toString() !== snapshot) {
+            this.reconcile();
             return;
           }
-
-          if (debug) {
-            console.log('V+WTF');
-            console.log(
-              'Received raw op from ShareDB: \n' + JSON.stringify(op, null, 2),
-            );
-          }
-
-          // Ignore ops that are not arrays
-          if (!Array.isArray(op)) return;
-
-          this.lock = true;
-
-          // Handle single-part and multi-part ops.
-          // Example potential values for `op`:
-          // - Single-part case (most common):
-          //   ["files","73869312","text",{"es":[521," "]}
-          // - Multi-part case:
-          //   [["files","73869312","text",{"es":[521," "]}],["isInteracting",{"r":true}]]
-          // - Special multi-file case from vizhub-fs:
-          //   ["files",["22133515","text",{"es":[304,"\n"]}],["35721964","text",{...}]]
-          const opComponents = Array.isArray(op[0]) ? op : [op];
-
-          for (let opComponent of opComponents) {
-            if (debug) {
-              console.log(
-                'Examining op component: \n' +
-                  JSON.stringify(opComponent, null, 2),
-              );
-            }
-
-            if (debug) {
-              console.log(
-                'canOpAffectPath(opComponent, path): ' +
-                  canOpAffectPath(opComponent, path),
-              );
-              console.log('path: ' + JSON.stringify(path));
-            }
-
-            // Ignore ops fired as a result of a change from `update` (this.lock).
-            // Ignore ops that have different, irrelevant, paths (canOpAffectPath).
-            if (canOpAffectPath(opComponent, path)) {
-              // Use current editor content for position calculations
-              const currentEditorContent = view.state.doc.sliceString(0);
-
-              if (debug) {
-                console.log('Received op from ShareDB');
-                console.log('  op: ' + JSON.stringify(opComponent, null, 2));
-                console.log(
-                  '  current editor content: ' +
-                    JSON.stringify(currentEditorContent),
-                );
-                console.log(
-                  '  current editor length: ' + currentEditorContent.length,
-                );
-                console.log(
-                  '  generated changes: ' +
-                    JSON.stringify(
-                      opToChangesJSON1(opComponent, path, currentEditorContent),
-                      null,
-                      2,
-                    ),
-                );
-              }
-              view.dispatch({
-                changes: opToChangesJSON1(
-                  opComponent,
-                  path,
-                  currentEditorContent,
-                ),
-              });
-            }
-          }
-          this.lock = false;
-        };
-        shareDBDoc.on('op', this.handleOp);
-      }
-
-      // CodeMirror --> ShareDB
-      update(update) {
-        // Ignore updates fired as a result of an op from `handleOp` (this.lock).
-        // Ignore updates that do not change the doc (update.docChanged).
-        if (!this.lock && update.docChanged) {
-          this.lock = true;
-          const op = changesToOpJSON1(
-            path,
-            update.changes,
-            update.startState.doc,
-            json1,
-            textUnicode,
-          );
-
-          if (debug) {
-            console.log('Received change from CodeMirror');
-            console.log(
-              '  changes:' + JSON.stringify(update.changes.toJSON(), null, 2),
-            );
-            console.log('  iterChanges:');
-            update.changes.iterChanges((fromA, toA, fromB, toB, inserted) => {
-              console.log(
-                '    ' +
-                  JSON.stringify({
-                    fromA,
-                    toA,
-                    fromB,
-                    toB,
-                    inserted: inserted.sliceString(0, inserted.length, '\n'),
-                  }),
-              );
-            });
-            console.log('  generated json1 op: ' + JSON.stringify(op, null, 2));
-          }
-
-          // Track this op so we can ignore it when it echoes back
-          if (op) {
-            const opKey = JSON.stringify(op);
-            this.submittedOps.add(opKey);
-            if (debug) {
-              console.log('Tracking submitted op: ' + opKey);
-            }
-          }
-
-          shareDBDoc.submitOp(op);
-          this.lock = false;
         }
+        if (!changes.empty && changes.apply(view.state.doc).toString() !== before) {
+          this.dispatchRemote(changes);
+        }
+      } catch (error) {
+        this.report(error);
+        this.scheduleReconcile();
       }
-
-      // Remove ShareDB listener.
-      destroy() {
-        shareDBDoc.off('op', this.handleOp);
+    };
+    this.handleLoad = () => this.scheduleReconcile();
+    shareDBDoc.on('op', this.handleOp);
+    if (this.hasSnapshot) {
+      for (const event of ['load', 'create', 'del']) shareDBDoc.on(event, this.handleLoad);
+      this.scheduleReconcile();
+    }
+  }
+  update(update) {
+    if (this.destroyed || this.applying || !update.docChanged) return;
+    try {
+      if (this.hasSnapshot && this.snapshot() !== update.startState.doc.toString()) {
+        // Do not manufacture an operation against a stale or removed path.
+        // A host should prevent editing until the binding is initialized.
+        this.report(new Error('Edit against stale or missing text path'));
+        this.scheduleReconcile();
+        return;
       }
-    },
-  );
+      const op = changesToOpJSON1(path, update.changes, update.startState.doc, json1, textUnicode);
+      if (op) shareDBDoc.submitOp(op, { source: this.source }, (error) => {
+        if (error && !this.destroyed) {
+          this.report(error);
+          this.scheduleReconcile();
+        }
+      });
+    } catch (error) {
+      this.report(error);
+      this.scheduleReconcile();
+    }
+  }
+  destroy() {
+    this.destroyed = true;
+    shareDBDoc.off('op', this.handleOp);
+    if (this.hasSnapshot) {
+      for (const event of ['load', 'create', 'del']) shareDBDoc.off(event, this.handleLoad);
+    }
+  }
+});
