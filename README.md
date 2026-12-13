@@ -90,7 +90,7 @@ const json1Op = changesToOpJSON1([], changes, state.doc, json1, textUnicode);
 
 // Convert OT operations back to CodeMirror changes
 const changesFromJSON0 = opToChangesJSON0(json0Op);
-const changesFromJSON1 = opToChangesJSON1(json1Op, 'Hello World');
+const changesFromJSON1 = opToChangesJSON1(json1Op, [], 'Hello World');
 ```
 
 ## API Reference
@@ -163,21 +163,24 @@ const changes = opToChangesJSON0([
 // Result: [{ from: 5, to: 6, insert: '-' }]
 ```
 
-#### opToChangesJSON1(op, originalDoc?)
+#### opToChangesJSON1(op, path = [], originalDoc = null)
 
 Converts a JSON1 OT operation to CodeMirror changes with Unicode position conversion.
 
 **Parameters:**
 
 - `op` - `JSON1Op` - JSON1 operation
-- `originalDoc` - `string` (optional) - Original document for Unicode position conversion
+- `path` - `(string | number)[]` - Path of the bound text
+- `originalDoc` - `string` (optional) - Exact original text; required for Unicode and bounds validation, including an empty string. Omitting it retains legacy ASCII-only translation.
+
+JSON1 text offsets are Unicode code points, whereas CodeMirror uses UTF-16 units. Both directions reject invalid offsets and unpaired surrogates. String deletions must match the original text when supplied. Use LF-normalized text on both sides of the binding; raw CR/CRLF input is rejected by translation rather than silently normalized. CodeMirror normalizes default string input, so hosts must normalize or reject CRLF before binding; this adapter cannot infer lost line endings from a CodeMirror Text object. JSON0 translation is unchanged.
 
 **Returns:** `Change[]` - Array of CodeMirror change objects
 
 **Example:**
 
 ```javascript
-const changes = opToChangesJSON1([{ es: [5, '-', { d: ' ' }] }], 'Hello World');
+const changes = opToChangesJSON1([{ es: [5, '-', { d: ' ' }] }], [], 'Hello World');
 // Result: [{ from: 5, to: 6, insert: '-' }]
 ```
 

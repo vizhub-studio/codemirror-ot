@@ -975,7 +975,7 @@ export const viz = (container, state, setState) => {
               'files',
               '2432',
               'text',
-              { es: [5, '-', { d: '-' }] },
+              { es: [5, '-', { d: ' ' }] },
             ]);
 
             // TODO add test for ops coming in for an irrelevant path
