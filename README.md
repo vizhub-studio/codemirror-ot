@@ -344,3 +344,8 @@ This project is licensed under the MIT License - see the LICENSE file for detail
 ### Collaborative history and recovery
 
 Use CodeMirror's native `history()` and keymap. Incoming and reconciliation changes are remote and excluded from local history; undo/redo remains an ordinary local change. History is per view. ShareDB source identity is per binding, not per connection. The client snapshot is authoritative for recovery; a stale local edit is not submitted. Hosts must initialize from the current subscribed snapshot, disable editing on missing paths, and own document lifecycle. Use `debug: true` for recovery diagnostics. Run `CMOT_CONCURRENT_SEEDS=100 CMOT_CONCURRENT_STEPS=1000 npm test` for a longer real-client concurrency suite.
+
+
+### Synchronization diagnostics
+
+Pass optional `onSynchronizationEvent(event)` to `json1Sync`. Events contain only `kind`, optional `reason`, `documentLength` (UTF-16) and nullable `snapshotLength` (UTF-16). No text, paths, raw operations or error messages. Kinds: `initialization_mismatch`, `invalid_change_range`, `snapshot_mismatch`, `stale_local_edit`, `submission_rejected`, `missing_text_path`, `recovery_succeeded`, `recovery_failed`. A recovery outcome identifies the first reason in its reconciliation cycle. Causes are deduplicated within that cycle except each declined local edit is reported. Observer exceptions are isolated. The host should surface declined local edits and invalidate missing-file bindings; this API does not promise to recover unsubmitted edits or replace the host lifecycle. No callback is required.

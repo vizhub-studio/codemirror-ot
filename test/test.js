@@ -1,3 +1,4 @@
+import { testSynchronizationEvents } from './testSynchronizationEvents';
 import { testTranslation } from './testTranslation';
 import { testUnicodeTranslation } from './testUnicodeTranslation';
 import { testTranslationFuzz } from './testTranslationFuzz';
@@ -14,3 +15,5 @@ describe('Integration (CodeMirror Extension + ShareDB)', () => {
   testIntegration();
   testCollaboration();
 });
+
+describe('Synchronization events', () => testSynchronizationEvents());
