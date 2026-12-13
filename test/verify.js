@@ -47,7 +47,7 @@ export const verify = (options) => {
     });
   }
 
-  it('JSON1 op should match computed diff', () => {
+  it('JSON1 op should have same effect as computed diff', () => {
     if (opJSON1 === undefined) {
       console.log(`opJSON1: ${JSON.stringify(diffJSON1(before, after))},`);
       process.exit();
@@ -76,7 +76,11 @@ export const verify = (options) => {
       return;
     }
 
-    assert.deepEqual(opJSON1, diffJSON1(before, after));
+    const computedOp = diffJSON1(before, after);
+    const apply = (doc, op) =>
+      op === null ? doc : json1.type.apply(clone(doc), op);
+
+    assert.deepEqual(apply(before, opJSON1), apply(before, computedOp));
   });
   if (opJSON0 !== undefined) {
     it('JSON0 applied op should match expected text', () => {

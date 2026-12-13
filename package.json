@@ -5,7 +5,7 @@
   "main": "dist/codemirror-ot.js",
   "module": "src/index.js",
   "scripts": {
-    "prettier": "prettier --single-quote {*.js,**/*.js} --write",
+    "prettier": "prettier --single-quote --write '**/*.js'",
     "lint": "eslint .",
     "build": "rm -rf dist; rollup -c rollup.config.js --bundleConfigAsCjs",
     "test": "npm run build && NODE_OPTIONS=--enable-source-maps mocha dist/test",
@@ -35,20 +35,20 @@
   },
   "devDependencies": {
     "@codemirror/lang-css": "^6.3.1",
-    "@codemirror/lang-html": "^6.4.10",
-    "@codemirror/lang-javascript": "^6.2.4",
-    "@rollup/plugin-commonjs": "^28.0.6",
-    "@rollup/plugin-node-resolve": "^16.0.1",
+    "@codemirror/lang-html": "^6.4.12",
+    "@codemirror/lang-javascript": "^6.2.5",
+    "@rollup/plugin-commonjs": "^29.1.1",
+    "@rollup/plugin-node-resolve": "^16.1.0",
     "diff-match-patch": "^1.0.5",
-    "eslint": "^9.36.0",
-    "jsdom": "^27.0.0",
-    "json0-ot-diff": "^1.1.2",
-    "mocha": "^11.7.2",
+    "eslint": "^10.17.0",
+    "jsdom": "^31.3.0",
+    "json0-ot-diff": "^1.1.3",
+    "mocha": "^12.0.3",
     "ot-json0": "^1.1.0",
     "ot-json1": "^1.0.2",
     "ot-text-unicode": "^4.0.0",
-    "prettier": "^3.6.2",
-    "rollup": "^4.52.0",
-    "sharedb": "^5.2.2"
+    "prettier": "^3.10.2",
+    "rollup": "^4.71.0",
+    "sharedb": "^8.0.0"
   }
 }
