@@ -35,46 +35,49 @@ const runSample = (next) => {
   }
   expected.push(points.slice(cursor).join(''));
   const after = expected.join('');
-  // Adjacent components can have mixed numeric and string deletes. Compose
-  // the independently generated edits in evolving coordinates instead of
-  // relying on normalization of an arbitrary, noncanonical raw operation.
-  let op = null;
-  let originalCursor = 0;
-  let evolvingOffset = 0;
-  for (const part of parts) {
-    if (typeof part === 'number') { originalCursor += part; evolvingOffset += part; }
-    else if (typeof part === 'string') {
-      op = json1.type.compose(op, json1.editOp(path, 'text-unicode', textUnicode.insert(evolvingOffset, part)));
-      evolvingOffset += Array.from(part).length;
-    } else {
-      const count = typeof part.d === 'number' ? part.d : Array.from(part.d).length;
-      op = json1.type.compose(op, json1.editOp(path, 'text-unicode', textUnicode.remove(evolvingOffset, part.d)));
-      originalCursor += count;
+  try {
+    // Adjacent components can have mixed numeric and string deletes. Compose
+    // the independently generated edits in evolving coordinates instead of
+    // relying on normalization of an arbitrary, noncanonical raw operation.
+    let op = null;
+    let evolvingOffset = 0;
+    for (const part of parts) {
+      if (typeof part === 'number') { evolvingOffset += part; }
+      else if (typeof part === 'string') {
+        op = json1.type.compose(op, json1.editOp(path, 'text-unicode', textUnicode.insert(evolvingOffset, part)));
+        evolvingOffset += Array.from(part).length;
+      } else {
+        op = json1.type.compose(op, json1.editOp(path, 'text-unicode', textUnicode.remove(evolvingOffset, part.d)));
+      }
     }
-  }
-  const state = EditorState.create({ doc: before });
-  const changes = opToChangesJSON1(wire(op), path, before);
-  const boundary = new Set([0]);
-  let offset = 0;
-  for (const point of points) { offset += point.length; boundary.add(offset); }
-  let last = 0;
-  for (const change of changes) {
-    assert.ok(change.from >= last && change.to >= change.from && change.to <= before.length);
-    assert.ok(boundary.has(change.from) && boundary.has(change.to));
-    last = change.to;
-  }
-  assert.deepStrictEqual(replay(before, wire(op)), snapshot(after));
-  assert.strictEqual(state.update({ changes }).state.doc.toString(), after);
-  // Use independently generated CodeMirror changes for the reverse oracle.
-  const cmSet = ChangeSet.of(cm, state.doc.length);
-  assert.strictEqual(cmSet.apply(state.doc).toString(), after);
-  const generated = changesToOpJSON1(path, cmSet, state.doc, json1, textUnicode);
-  assert.deepStrictEqual(replay(before, wire(generated)), snapshot(after));
-  assert.strictEqual(state.update({ changes: opToChangesJSON1(wire(generated), path, before) }).state.doc.toString(), after);
-  if (op) {
-    const inverse = json1.type.invert(json1.type.makeInvertible(op, snapshot(before)));
-    assert.deepStrictEqual(replay(after, wire(inverse)), snapshot(before));
-    assert.strictEqual(EditorState.create({ doc: after }).update({ changes: opToChangesJSON1(wire(inverse), path, after) }).state.doc.toString(), before);
+    const state = EditorState.create({ doc: before });
+    const changes = opToChangesJSON1(wire(op), path, before);
+    const boundary = new Set([0]);
+    let offset = 0;
+    for (const point of points) { offset += point.length; boundary.add(offset); }
+    let last = 0;
+    for (const change of changes) {
+      assert.ok(change.from >= last && change.to >= change.from && change.to <= before.length);
+      assert.ok(boundary.has(change.from) && boundary.has(change.to));
+      last = change.to;
+    }
+    assert.deepStrictEqual(replay(before, wire(op)), snapshot(after));
+    assert.strictEqual(state.update({ changes }).state.doc.toString(), after);
+    // Use independently generated CodeMirror changes for the reverse oracle.
+    const cmSet = ChangeSet.of(cm, state.doc.length);
+    assert.strictEqual(cmSet.apply(state.doc).toString(), after);
+    const generated = changesToOpJSON1(path, cmSet, state.doc, json1, textUnicode);
+    assert.deepStrictEqual(replay(before, wire(generated)), snapshot(after));
+    assert.strictEqual(state.update({ changes: opToChangesJSON1(wire(generated), path, before) }).state.doc.toString(), after);
+    if (op) {
+      const inverse = json1.type.invert(json1.type.makeInvertible(op, snapshot(before)));
+      assert.deepStrictEqual(replay(after, wire(inverse)), snapshot(before));
+      assert.strictEqual(EditorState.create({ doc: after }).update({ changes: opToChangesJSON1(wire(inverse), path, after) }).state.doc.toString(), before);
+    }
+  } catch (error) {
+    throw new Error('before=' + JSON.stringify(before) + ' expected=' + JSON.stringify(after) +
+      ' rawParts=' + JSON.stringify(parts) + ' codeMirrorChanges=' + JSON.stringify(cm) +
+      ' failure=' + error.message, { cause: error });
   }
 };
 

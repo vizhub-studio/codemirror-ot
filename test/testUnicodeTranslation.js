@@ -118,6 +118,20 @@ export const testUnicodeTranslation = () => {
         }
       });
     }
+    it('preserves both independent concurrent edits around a supplementary character', () => {
+      const before = 'left😀right';
+      const a = opAt([4, '😃', { d: '😀' }]);
+      const b = opAt([7, '!']);
+      const aAfterB = json1.type.transform(a, b, 'left');
+      const bAfterA = json1.type.transform(b, a, 'right');
+      const left = replay(before, a);
+      const right = replay(before, b);
+      const expected = 'left😃ri!ght';
+      assert.strictEqual(replay(left, bAfterA), expected);
+      assert.strictEqual(replay(right, aAfterB), expected);
+      assert.strictEqual(cmApply(left, opToChangesJSON1(bAfterA, path, left)), expected);
+      assert.strictEqual(cmApply(right, opToChangesJSON1(aAfterB, path, right)), expected);
+    });
     it('handles distant edits after long Unicode prefixes and a large ASCII document', () => {
       for (const before of ['😀'.repeat(10000) + 'abcd', 'x'.repeat(1000000) + 'abcd']) {
         const points = Array.from(before);

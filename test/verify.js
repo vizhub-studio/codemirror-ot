@@ -15,6 +15,7 @@ import {
 export const atPath = (obj, path) => path.reduce((d, key) => d[key], obj);
 const clone = (obj) => JSON.parse(JSON.stringify(obj));
 const diffJSON0 = (a, b) => jsondiff(a, b, diffMatchPatch);
+const diffJSON1 = (a, b) => jsondiff(a, b, diffMatchPatch, json1, textUnicode);
 
 // Verifies that ops and transaction match in terms of behavior,
 // and that the translation between ops and transaction holds in both directions.
@@ -45,10 +46,18 @@ export const verify = (options) => {
 
   // The producer (json0-ot-diff 1.1.2) has independent JSON1 Unicode
   // defects. Use the declared operation and exact snapshots as the oracle.
-  // Reintroduce a producer replay check after kbadk/json0-ot-diff#35 ships.
+  // Keep known-good BMP producer replay coverage and expand it to astral
+  // inputs after kbadk/json0-ot-diff#35 ships. All translator assertions
+  // below run for every fixture, including Unicode.
   it('JSON1 fixture is defined', () => {
     assert.notStrictEqual(opJSON1, undefined);
   });
+  if (!/[\uD800-\uDFFF]/.test(JSON.stringify([before, after]))) {
+    it('legacy JSON1 producer replays BMP fixtures', () => {
+      const computed = diffJSON1(before, after);
+      assert.deepStrictEqual(computed == null ? before : json1.type.apply(clone(before), computed), after);
+    });
+  }
   if (opJSON0 !== undefined) {
     it('JSON0 applied op should match expected text', () => {
       assert.deepEqual(after, json0.type.apply(clone(before), opJSON0));
