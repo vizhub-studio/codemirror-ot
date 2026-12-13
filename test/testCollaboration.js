@@ -30,7 +30,7 @@ const withClients = async (count, run, initial = 'Hello 😀 World') => {
     const settle = async () => {
       await Promise.all(docs.map(d => call(d, 'whenNothingPending')));
       // Wait for subscriber delivery, not merely submit acknowledgement.
-      const snapshot = await new Promise((resolve, reject) => backend.fetch('test', 'collab', (err, data) => err ? reject(err) : resolve(data)));
+      const snapshot = await new Promise((resolve, reject) => backend.db.getSnapshot('test', 'collab', null, {}, (err, data) => err ? reject(err) : resolve(data)));
       for (let attempt = 0; attempt < 100 && docs.some(d => d.version !== snapshot.v); attempt++) await tick();
       for (const [i, doc] of docs.entries()) {
         assert.strictEqual(doc.version, snapshot.v);
