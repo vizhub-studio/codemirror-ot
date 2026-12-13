@@ -13,10 +13,10 @@ const call = (obj, method, ...args) => new Promise((resolve, reject) =>
 const tick = () => new Promise(resolve => setTimeout(resolve, 0));
 const text = doc => doc.data.files.a.text;
 const edit = (view, changes) => view.dispatch({ changes, annotations: isolateHistory.of('full') });
-const makeView = doc => new EditorView({ state: EditorState.create({
+const makeView = (doc, extra = []) => new EditorView({ state: EditorState.create({
   doc: text(doc),
   extensions: [history(), EditorState.allowMultipleSelections.of(true),
-    json1Sync({ shareDBDoc: doc, path, json1, textUnicode })],
+    json1Sync({ shareDBDoc: doc, path, json1, textUnicode }), ...extra],
 }) });
 const withClients = async (count, run, initial = 'Hello 😀 World') => {
   const backend = new ShareDB();
@@ -125,6 +125,36 @@ export const testCollaboration = () => {
         assert.ok(undo(a)); await settle();
         assert.strictEqual(b.state.doc.toString(),'Bx😀y');
       }, 'xy');
+    });
+    it('keeps queued offline edits when reconnecting to the backend', async () => {
+      await withClients(2, async ({views:[a,b],docs,backend,settle}) => {
+        const connection=docs[0].connection;
+        connection.close();
+        for(let i=0;i<100 && connection.canSend;i++) await tick();
+        assert.strictEqual(connection.canSend,false);
+        edit(a,{from:1,insert:'😀'});
+        edit(b,{from:0,insert:'B'});
+        await call(docs[1],'whenNothingPending');
+        backend.connect(connection);
+        for(let i=0;i<100 && !connection.canSend;i++) await tick();
+        assert.strictEqual(connection.canSend,true);
+        await settle();
+        assert.strictEqual(a.state.doc.toString(),'Bx😀y');
+        assert.ok(undo(a)); await settle();
+        assert.strictEqual(b.state.doc.toString(),'Bxy');
+      }, 'xy');
+    });
+    it('remote transactions are not blocked by local change filters', async () => {
+      await withClients(2, async ({views:[a,b],docs,settle}) => {
+        const readonly = makeView(docs[0],[EditorState.changeFilter.of(()=>false)]);
+        try {
+          edit(b,{from:0,insert:'!'}); await settle();
+          assert.strictEqual(readonly.state.doc.toString(),'!Hello');
+          edit(readonly,{from:0,insert:'blocked'});
+          assert.strictEqual(readonly.state.doc.toString(),'!Hello');
+          assert.strictEqual(a.state.doc.toString(),'!Hello');
+        } finally { readonly.destroy(); }
+      }, 'Hello');
     });
     it('recovers from synchronous submission failure and accepts subsequent edits', async () => {
       await withClients(2, async ({views:[a,b],docs,settle}) => {

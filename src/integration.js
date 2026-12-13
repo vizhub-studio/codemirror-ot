@@ -43,7 +43,7 @@ export const json1Sync = ({
     this.dispatchRemote = (changes) => {
       this.applying = true;
       try {
-        view.dispatch({ changes, annotations: remoteAnnotations() });
+        view.dispatch({ changes, filter: false, annotations: remoteAnnotations() });
       } finally {
         this.applying = false;
       }
