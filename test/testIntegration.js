@@ -423,7 +423,7 @@ export const testIntegration = () => {
             },
           },
         },
-        submitOp: (op) => {
+        submitOp: () => {
           // This test does not cover submitting ops.
         },
         on: (eventName, callback) => {
