@@ -20,6 +20,8 @@ npm run lint
 
 The scripts invoke Rollup, Mocha and a POSIX-oriented build command; they may need a compatible shell. Before updating examples, inspect exports in [`src/index.js`](src/index.js). The VZCode editor is maintained at [`vizhub-studio/vzcode`](https://github.com/vizhub-studio/vzcode), not the earlier `vizhub-core` path.
 
+The test suite runs under Node with `jsdom`; it uses CodeMirror's native `history()` and drives real ShareDB clients through an in-memory backend. Set `CMOT_CONCURRENT_SEEDS` and `CMOT_CONCURRENT_STEPS` to lengthen the seeded concurrency suite (defaults `20` and `100`).
+
 ## Overview
 
 `codemirror-ot` provides seamless integration between CodeMirror 6 and Operational Transformation (OT) systems, enabling real-time collaborative editing. The library handles the complex translation between CodeMirror's change representation and OT operations for both JSON0 and JSON1 OT types.
@@ -92,6 +94,8 @@ const json1Op = changesToOpJSON1([], changes, state.doc, json1, textUnicode);
 const changesFromJSON0 = opToChangesJSON0(json0Op);
 const changesFromJSON1 = opToChangesJSON1(json1Op, [], 'Hello World');
 ```
+
+`opToChangesJSON1` also accepts a legacy two-argument root-text form, `opToChangesJSON1(op, originalDoc)`, which is treated as `path = []` with the document supplied. Prefer the explicit three-argument form.
 
 ## API Reference
 
@@ -223,6 +227,32 @@ const syncPlugin = json1Sync({
 
 ### Utilities
 
+#### reconstructOp(op, path)
+
+Recovers a single-file JSON1 operation from a multi-file `vizhub-fs` batch op (of the form `['files', ...]`) for the binding at `path`.
+
+**Parameters:**
+
+- `op` - `JSON1Op | null` - The incoming operation, possibly a multi-file batch
+- `path` - `string[]` - Path of the bound text, e.g. `['content', 'files', 'main.js', 'text']`
+
+**Returns:** `JSON1Op | null` - The per-file operation for this binding, `null` when the batch does not affect this file, or the original op when it is not a multi-file batch
+
+**Example:**
+
+```javascript
+const op = reconstructOp(
+  [
+    'files',
+    ['main.js', 'text', { es: [5, 'hello'] }],
+    ['other.js', 'text', { es: [0, 'x'] }],
+  ],
+  ['content', 'files', 'main.js', 'text'],
+);
+// Result: ['content', 'files', 'main.js', 'text', { es: [5, 'hello'] }]
+// For a batch that does not touch main.js the result is null.
+```
+
 #### canOpAffectPath(op, path)
 
 Determines if an OT operation can affect content at the specified path.
@@ -252,9 +282,12 @@ The library properly handles Unicode characters, including emojis and multi-byte
 // Unicode emoji handling
 const changes = opToChangesJSON1(
   [{ es: [2, 'World', { d: 'Hello' }] }],
+  [],
   '🚀 Hello',
 );
-// Correctly handles emoji position conversion
+// Result: [{ from: 3, to: 8, insert: 'World' }]
+// JSON1 offsets are code points; CodeMirror positions are UTF-16 units, so the
+// emoji before the offset accounts for the 2- vs 3-unit difference.
 ```
 
 ## Error Handling
@@ -277,10 +310,13 @@ npm test
 The test suite includes comprehensive coverage of:
 
 - String insertions, deletions, and replacements
-- Unicode character handling
-- Path-based operations
-- Multi-part operations
-- Real-world collaboration scenarios
+- Unicode character handling, including astral characters and family emoji
+- Strict Unicode coordinate translation with bounds and surrogate validation
+- Path-based operations, including multi-file `vizhub-fs` batches
+- Multi-part operations and JSON0/JSON1 round-trips
+- Seeded bidirectional translation properties
+- Real ShareDB collaboration, offline reconnect, rejected ops, and stale-editor reconciliation
+- Native CodeMirror history with incoming and reconciliation changes excluded
 
 ## Related Projects
 

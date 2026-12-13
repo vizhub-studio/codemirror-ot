@@ -42,11 +42,16 @@ const getAtPath = (shareDBDoc, path) =>
 // Set up stuff in Node so that EditorView works.
 // Inspired by https://github.com/yjs/y-codemirror.next/blob/main/test/test.node.cjs
 const { window } = new JSDOM('');
-['window', 'innerWidth', 'innerHeight', 'document', 'MutationObserver'].forEach(
-  (name) => {
-    global[name] = window[name];
-  },
-);
+[
+  'window',
+  'Window',
+  'innerWidth',
+  'innerHeight',
+  'document',
+  'MutationObserver',
+].forEach((name) => {
+  global[name] = window[name];
+});
 
 // Make these available where CodeMirror looks for them.
 // See https://github.com/codemirror/view/blob/main/src/editorview.ts#L119

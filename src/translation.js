@@ -3,7 +3,11 @@
 //
 // Inspired by https://github.com/yjs/y-codemirror.next/blob/main/src/y-sync.js
 
-import { assertEditorText, assertOffset, unicodePositions } from './unicodePositions';
+import {
+  assertEditorText,
+  assertOffset,
+  unicodePositions,
+} from './unicodePositions';
 
 // Converts a CodeMirror ChangeSet to a json0 OT op.
 export const changesToOpJSON0 = (path, changeSet, doc) => {
@@ -75,7 +79,9 @@ export const changesToOpJSON1 = (path, changeSet, doc, json1, textUnicode) => {
   }
 
   const normalized = textUnicode.type.normalize(op);
-  return normalized.length ? json1.editOp(path, 'text-unicode', normalized) : null;
+  return normalized.length
+    ? json1.editOp(path, 'text-unicode', normalized)
+    : null;
 };
 
 export const opToChangesJSON0 = (op) => {
@@ -174,10 +180,12 @@ export const opToChangesJSON1 = (op, path, originalDoc = null) => {
   if (typeof component === 'object' && component !== null) {
     const { es, r, i, p } = component;
     if (es !== undefined) {
-      if (!Array.isArray(es)) throw new TypeError('Expected text operation array');
+      if (!Array.isArray(es))
+        throw new TypeError('Expected text operation array');
       // A supplied empty string is a real document, not the legacy no-text
       // fallback. Without text, only ASCII coordinates can be inferred.
-      const positions = originalDoc == null ? null : unicodePositions(originalDoc);
+      const positions =
+        originalDoc == null ? null : unicodePositions(originalDoc);
       const toUtf16 = (offset) => {
         assertOffset(offset);
         return positions ? positions.codePointToUtf16(offset) : offset;
@@ -190,7 +198,9 @@ export const opToChangesJSON1 = (op, path, originalDoc = null) => {
         const from = toUtf16(groupStart);
         const to = toUtf16(position);
         if (from !== to || inserted.length) {
-          changes.push(inserted.length ? { from, to, insert: inserted } : { from, to });
+          changes.push(
+            inserted.length ? { from, to, insert: inserted } : { from, to },
+          );
         }
         groupStart = null;
         inserted = '';
@@ -219,9 +229,14 @@ export const opToChangesJSON1 = (op, path, originalDoc = null) => {
           }
           const from = toUtf16(position);
           const to = toUtf16(position + count);
-          if (positions && typeof deleted === 'string' &&
-              originalDoc.slice(from, to) !== deleted) {
-            throw new RangeError('Deleted text does not match original document');
+          if (
+            positions &&
+            typeof deleted === 'string' &&
+            originalDoc.slice(from, to) !== deleted
+          ) {
+            throw new RangeError(
+              'Deleted text does not match original document',
+            );
           }
           position += count;
         } else {

@@ -97,7 +97,9 @@ export const verify = (options) => {
     const originalDoc =
       typeof before === 'string' ? before : atPath(before, path);
     const state = EditorState.create({ doc: originalDoc });
-    const translated = state.update({ changes: opToChangesJSON1(opJSON1, path, originalDoc) }).state.doc.toString();
+    const translated = state
+      .update({ changes: opToChangesJSON1(opJSON1, path, originalDoc) })
+      .state.doc.toString();
     assert.strictEqual(translated, atPath(after, path));
   });
 
@@ -120,7 +122,10 @@ export const verify = (options) => {
       textUnicode,
     );
 
-    const result = generatedOp === null ? before : json1.type.apply(clone(before), generatedOp);
+    const result =
+      generatedOp === null
+        ? before
+        : json1.type.apply(clone(before), generatedOp);
     assert.deepStrictEqual(atPath(result, path), atPath(after, path));
   });
 

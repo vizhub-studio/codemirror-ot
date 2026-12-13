@@ -46,7 +46,9 @@ export const unicodePositions = (text) => {
       assertOffset(offset, text.length);
       const count = countBefore(offset, false);
       if (count && astral[count - 1] + 1 === offset) {
-        throw new RangeError('UTF-16 offset splits a surrogate pair: ' + offset);
+        throw new RangeError(
+          'UTF-16 offset splits a surrogate pair: ' + offset,
+        );
       }
       return offset - count;
     },
