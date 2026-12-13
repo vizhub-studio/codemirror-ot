@@ -69,27 +69,26 @@ export const json1Sync = ({
       if (this.applying) { this.scheduleReconcile(); return; }
       if (!Array.isArray(op)) return;
       try {
-        const before = view.state.doc.toString();
         const components = Array.isArray(op[0]) ? op : [op];
         // JSON1 batches can change several files. Translate the bound
         // path, checking the result against the post-operation snapshot.
-        let state = view.state;
-        let changes = ChangeSet.empty(state.doc.length);
+        let doc = view.state.doc;
+        let changes = ChangeSet.empty(doc.length);
         for (const component of components) {
           if (!canOpAffectPath(component, path)) continue;
-          const next = state.changes(opToChangesJSON1(component, path, state.doc.toString()));
+          const next = ChangeSet.of(opToChangesJSON1(component, path, doc.toString()), doc.length);
           changes = changes.compose(next);
-          state = state.update({ changes: next }).state;
+          doc = next.apply(doc);
         }
         if (this.hasSnapshot) {
           const snapshot = this.snapshot() ?? '';
           assertEditorText(snapshot);
-          if (state.doc.toString() !== snapshot) {
+          if (doc.toString() !== snapshot) {
             this.reconcile();
             return;
           }
         }
-        if (!changes.empty && changes.apply(view.state.doc).toString() !== before) {
+        if (!changes.empty) {
           this.dispatchRemote(changes);
         }
       } catch (error) {

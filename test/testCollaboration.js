@@ -44,7 +44,7 @@ const withClients = async (count, run, initial = 'Hello 😀 World') => {
         }
       }
     };
-    await run({ views, docs: docs.slice(1), settle });
+    await run({ views, docs: docs.slice(1), settle, backend });
   } finally {
     for (const view of views) view.destroy();
     for (const connection of connections) connection.close();
@@ -100,6 +100,64 @@ export const testCollaboration = () => {
         assert.strictEqual(b.state.doc.toString(),'xBy');
       }, 'xy');
     });
+    it('preserves remote insertions inside locally inserted text when undoing', async () => {
+      await withClients(2, async ({views:[a,b], settle}) => {
+        edit(a,{from:1,insert:'abcd'}); await settle();
+        edit(b,{from:3,insert:'REMOTE'}); await settle();
+        assert.strictEqual(a.state.doc.toString(),'xabREMOTEcdy');
+        assert.ok(undo(a)); await settle();
+        assert.strictEqual(b.state.doc.toString(),'xREMOTEy');
+      }, 'xy');
+    });
+    it('transforms pending edits while the originating client is paused', async () => {
+      await withClients(2, async ({views:[a,b],docs,settle}) => {
+        docs[0].pause();
+        try {
+          edit(a,{from:1,insert:'😀'});
+          edit(a,{from:3,insert:'A'});
+          edit(b,{from:0,insert:'B'});
+          await call(docs[1],'whenNothingPending');
+          for(let i=0;i<100 && !a.state.doc.toString().startsWith('B');i++) await tick();
+          assert.strictEqual(a.state.doc.toString(),'Bx😀Ay');
+        } finally { docs[0].resume(); }
+        await settle();
+        assert.strictEqual(b.state.doc.toString(),'Bx😀Ay');
+        assert.ok(undo(a)); await settle();
+        assert.strictEqual(b.state.doc.toString(),'Bx😀y');
+      }, 'xy');
+    });
+    it('recovers from synchronous submission failure and accepts subsequent edits', async () => {
+      await withClients(2, async ({views:[a,b],docs,settle}) => {
+        const submit = docs[0].submitOp;
+        docs[0].submitOp = () => { throw Error('injected submission failure'); };
+        try {
+          edit(a,{from:0,insert:'rejected'});
+          await tick();
+          assert.strictEqual(a.state.doc.toString(),'Hello');
+          assert.strictEqual(b.state.doc.toString(),'Hello');
+        } finally { docs[0].submitOp = submit; }
+        edit(a,{from:0,insert:'!'}); await settle();
+        assert.strictEqual(b.state.doc.toString(),'!Hello');
+        assert.ok(undo(a)); await settle();
+        assert.strictEqual(b.state.doc.toString(),'Hello');
+      }, 'Hello');
+    });
+    it('recovers from a server-rejected operation without poisoning later changes', async () => {
+      await withClients(2, async ({views:[a,b],docs,backend,settle}) => {
+        let reject = true;
+        backend.use('submit', (_request,next) => {
+          if (reject) { reject=false; next(new Error('injected rejection')); }
+          else next();
+        });
+        edit(a,{from:0,insert:'rejected'});
+        await call(docs[0],'whenNothingPending');
+        await settle();
+        assert.strictEqual(a.state.doc.toString(),'Hello');
+        edit(b,{from:0,insert:'!'}); await settle();
+        edit(a,{from:6,insert:'?'}); await settle();
+        assert.strictEqual(b.state.doc.toString(),'!Hello?');
+      }, 'Hello');
+    });
     it('reconciles a stale editor without submitting stale text', async () => {
       await withClients(2, async ({views:[a,b], docs, settle}) => {
         // Force a stale snapshot using a synthetic incoming transaction that
@@ -138,12 +196,13 @@ export const testCollaboration = () => {
               const boundaries=[0];
               for(const cp of before) boundaries.push(boundaries.at(-1)+cp.length);
               const p=next(boundaries.length), q=p+next(boundaries.length-p);
-              const kind=next(7);
+              const kind=next(9);
               const insert=['a','😀','\n','é','中',''][next(6)];
               trace.push({client,kind,before,p,q,insert});
               if(kind===0) undo(view);
               else if(kind===1) redo(view);
               else if(kind===2) view.dispatch({selection:{anchor:boundaries[p],head:boundaries[q]}});
+              else if(kind===7 && p<q) edit(view,[{from:boundaries[p],insert:'L'},{from:boundaries[q],insert:'R'}]);
               else edit(view,{from:boundaries[p],to:kind===3?boundaries[p]:boundaries[q],insert:kind===4?'':insert});
               assert.strictEqual(view.state.doc.toString(),text(docs[client]));
               // Multiple clients submit before acknowledgments are delivered.
